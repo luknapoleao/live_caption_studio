@@ -9,8 +9,10 @@ export interface CaptionEntry {
   text: string;
   /** Momento de criacao (epoch ms). */
   createdAt: number;
-  /** Indica se foi enviada com sucesso ao vMix. */
+  /** Indica se foi enviada com sucesso ao vMix (modulo GT Title). */
   sentToVmix: boolean;
+  /** Indica se foi enviada com sucesso ao overlay web (modulo Browser Source). */
+  sentToOverlay: boolean;
   /** Idioma da legenda. */
   language: string;
 }

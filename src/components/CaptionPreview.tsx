@@ -4,12 +4,14 @@
  * Painel central de preview: mostra a ultima legenda exibida (grande, estilo
  * "on-air") e o texto da proxima legenda em processamento.
  */
-import type { CaptionEntry } from "@/types";
+import type { CaptionEntry, OutputMode } from "@/types";
+import { usesOverlayOutput, usesVmixOutput } from "@/utils/overlayUrls";
 
 interface CaptionPreviewProps {
   current: CaptionEntry | null;
   pending: string;
   maxCharsPerLine: number;
+  outputMode: OutputMode;
 }
 
 function splitLines(text: string, max: number): string[] {
@@ -29,8 +31,15 @@ function splitLines(text: string, max: number): string[] {
   return lines;
 }
 
-export function CaptionPreview({ current, pending, maxCharsPerLine }: CaptionPreviewProps) {
+export function CaptionPreview({
+  current,
+  pending,
+  maxCharsPerLine,
+  outputMode,
+}: CaptionPreviewProps) {
   const lines = current ? splitLines(current.text, maxCharsPerLine) : [];
+  const showVmix = usesVmixOutput(outputMode);
+  const showOverlay = usesOverlayOutput(outputMode);
 
   return (
     <div className="card flex flex-col gap-4">
@@ -39,9 +48,14 @@ export function CaptionPreview({ current, pending, maxCharsPerLine }: CaptionPre
           Preview ao vivo
         </h2>
         {current && (
-          <span className="text-xs text-slate-500">
-            {current.sentToVmix ? "Enviada ao vMix" : "Nao enviada"}
-          </span>
+          <div className="flex gap-2 text-xs text-slate-500">
+            {showVmix && (
+              <span>{current.sentToVmix ? "GT Title OK" : "GT Title —"}</span>
+            )}
+            {showOverlay && (
+              <span>{current.sentToOverlay ? "Overlay OK" : "Overlay —"}</span>
+            )}
+          </div>
         )}
       </div>
 

@@ -4,10 +4,10 @@
  * Orquestrador central que conecta todos os servicos:
  *
  *   Audio (PCM) -> VAD (segmentacao) -> Transcricao (IA) -> Pos-processamento
- *   -> vMix (updateCaption) -> Historico/Preview
+ *   -> [Modulo A: vMix GT Title] + [Modulo B: Web Overlay] -> Historico/Preview
  *
- * Expoe um event bus tipado para que os hooks/React reajam em tempo real sem
- * acoplamento direto. Esta classe nao conhece React (testavel isoladamente).
+ * Os dois modulos de saida sao independentes e podem ser usados separadamente
+ * ou em conjunto (outputMode: vmix-gt | web-overlay | both).
  */
 import type {
   AppSettings,
@@ -21,25 +21,27 @@ import type {
 import { AudioCaptureService } from "./AudioCaptureService";
 import { TranscriptionService } from "./TranscriptionService";
 import { VmixService } from "./VmixService";
+import { OverlayBroadcastService } from "./OverlayBroadcastService";
 import { WhisperApiProvider } from "./transcription/WhisperApiProvider";
 import { SettingsService } from "./SettingsService";
 import { SpeechSegmenter, type SpeechSegment } from "@/utils/vad";
 import { TypedEventBus } from "@/utils/eventBus";
 import { wrapText } from "@/utils/textProcessing";
+import { usesOverlayOutput, usesVmixOutput } from "@/utils/overlayUrls";
 import { createLogger } from "@/utils/logger";
 
 const log = createLogger("CaptionPipeline");
 
-/** Eventos emitidos pelo pipeline. (type para satisfazer a index signature do bus) */
+/** Eventos emitidos pelo pipeline. */
 export type PipelineEvents = {
   audioState: "idle" | "starting" | "capturing" | "error";
   transcriptionState: TranscriptionState;
   vmixState: VmixConnectionState;
   vmixStatus: VmixStatus;
+  overlayState: "offline" | "online";
+  overlayClients: number;
   volume: number;
-  /** Texto parcial em processamento (segmento sendo transcrito). */
   pending: string;
-  /** Nova legenda final pronta. */
   caption: CaptionEntry;
   error: { scope: string; message: string };
 };
@@ -50,17 +52,16 @@ export class CaptionPipeline {
   private audio = new AudioCaptureService();
   private transcription: TranscriptionService;
   private vmix: VmixService;
+  private overlay: OverlayBroadcastService;
   private settingsService: SettingsService;
 
   private segmenter = new SpeechSegmenter();
   private settings: AppSettings;
   private running = false;
-
-  // Fila simples para serializar as transcricoes (mantem ordem das frases).
   private queue: Promise<void> = Promise.resolve();
   private lastSentAt = 0;
-  // Contexto para dar continuidade entre segmentos (ultimas palavras).
   private contextPrompt = "";
+  private currentOverlayText = "";
 
   constructor(settings: AppSettings, settingsService = new SettingsService()) {
     this.settings = settings;
@@ -77,9 +78,13 @@ export class CaptionPipeline {
       field: settings.vmixField,
       fieldKind: settings.vmixFieldKind,
     });
+
+    this.overlay = new OverlayBroadcastService(
+      settings.overlayServerHost,
+      settings.overlayServerPort
+    );
   }
 
-  /** Atualiza as configuracoes em runtime (sem reiniciar a captura). */
   updateSettings(settings: AppSettings): void {
     this.settings = settings;
     this.vmix.setTarget({
@@ -89,10 +94,16 @@ export class CaptionPipeline {
       field: settings.vmixField,
       fieldKind: settings.vmixFieldKind,
     });
+    this.overlay.setEndpoint(settings.overlayServerHost, settings.overlayServerPort);
+    if (usesOverlayOutput(settings.outputMode)) {
+      void this.overlay.syncSettings(settings.overlay);
+    }
   }
 
-  /** Testa a conexao com o vMix e emite o status. */
   async checkVmix(): Promise<VmixStatus> {
+    if (!usesVmixOutput(this.settings.outputMode)) {
+      return { connected: false, inputs: [] };
+    }
     this.events.emit("vmixState", "connecting");
     const status = await this.vmix.getStatus();
     this.events.emit("vmixState", status.connected ? "connected" : "error");
@@ -100,14 +111,32 @@ export class CaptionPipeline {
     return status;
   }
 
-  /** Inicia o pipeline: captura -> transcricao -> vMix. */
+  /** Verifica se o servidor de overlay esta online. */
+  async checkOverlay(): Promise<{ online: boolean; clients: number }> {
+    if (!usesOverlayOutput(this.settings.outputMode)) {
+      this.events.emit("overlayState", "offline");
+      this.events.emit("overlayClients", 0);
+      return { online: false, clients: 0 };
+    }
+    const status = await this.overlay.getStatus();
+    this.events.emit("overlayState", status.online ? "online" : "offline");
+    this.events.emit("overlayClients", status.clients);
+    return status;
+  }
+
   async start(): Promise<void> {
     if (this.running) return;
     this.running = true;
     this.segmenter = new SpeechSegmenter();
     this.contextPrompt = "";
+    this.currentOverlayText = "";
     this.events.emit("audioState", "starting");
     this.events.emit("transcriptionState", "ready");
+
+    if (usesOverlayOutput(this.settings.outputMode)) {
+      await this.overlay.syncSettings(this.settings.overlay);
+      await this.checkOverlay();
+    }
 
     const callbacks: AudioCallbacks = {
       onPcm: (chunk) => this.handlePcm(chunk),
@@ -135,15 +164,22 @@ export class CaptionPipeline {
     }
   }
 
-  /** Encerra o pipeline e processa o ultimo segmento pendente. */
   async stop(): Promise<void> {
     if (!this.running) return;
     this.running = false;
     await this.audio.stop();
 
-    // Fecha o ultimo segmento (se houver fala pendente).
     const last = this.segmenter.flush();
     if (last) this.enqueueSegment(last);
+
+    if (usesOverlayOutput(this.settings.outputMode)) {
+      await this.overlay.broadcast({
+        current: this.currentOverlayText,
+        pending: "",
+        lines: wrapText(this.currentOverlayText, this.settings.maxCharsPerLine),
+        overlaySettings: this.settings.overlay,
+      });
+    }
 
     this.events.emit("audioState", "idle");
     this.events.emit("transcriptionState", "idle");
@@ -155,23 +191,19 @@ export class CaptionPipeline {
     return this.running;
   }
 
-  /** Recebe PCM e alimenta o segmentador VAD. */
   private handlePcm(chunk: PcmChunk): void {
     const segment = this.segmenter.push(chunk);
-    if (segment) {
-      this.enqueueSegment(segment);
-    }
+    if (segment) this.enqueueSegment(segment);
   }
 
-  /** Enfileira a transcricao de um segmento para preservar a ordem. */
   private enqueueSegment(segment: SpeechSegment): void {
     this.queue = this.queue.then(() => this.processSegment(segment));
   }
 
-  /** Transcreve um segmento e envia ao vMix. */
   private async processSegment(segment: SpeechSegment): Promise<void> {
     this.events.emit("transcriptionState", "transcribing");
     this.events.emit("pending", "Transcrevendo...");
+    await this.pushOverlayPending("Transcrevendo...");
 
     try {
       const result = await this.transcription.transcribeSegment(segment, {
@@ -185,19 +217,20 @@ export class CaptionPipeline {
       const text = result.processed.trim();
       if (!text) {
         this.events.emit("pending", "");
+        await this.pushOverlayPending("");
         return;
       }
 
-      // Mantem um contexto curto para o proximo segmento.
       this.contextPrompt = text.slice(-160);
 
-      const sent = await this.sendToVmix(text);
+      const { vmixSent, overlaySent } = await this.dispatchCaption(text);
 
       const entry: CaptionEntry = {
         id: crypto.randomUUID(),
         text,
         createdAt: Date.now(),
-        sentToVmix: sent,
+        sentToVmix: vmixSent,
+        sentToOverlay: overlaySent,
         language: result.language,
       };
 
@@ -206,32 +239,73 @@ export class CaptionPipeline {
     } catch (err) {
       this.events.emit("transcriptionState", "error");
       this.events.emit("pending", "");
+      await this.pushOverlayPending("");
       const message = err instanceof Error ? err.message : String(err);
       this.events.emit("error", { scope: "transcription", message });
     }
   }
 
-  /** Envia ao vMix respeitando o intervalo minimo e a quebra de linha. */
-  private async sendToVmix(text: string): Promise<boolean> {
-    // Respeita o intervalo minimo entre atualizacoes.
+  /** Envia legenda para os modulos de saida ativos. */
+  private async dispatchCaption(text: string): Promise<{
+    vmixSent: boolean;
+    overlaySent: boolean;
+  }> {
     const now = Date.now();
     const wait = this.settings.updateIntervalMs - (now - this.lastSentAt);
-    if (wait > 0) {
-      await new Promise((r) => setTimeout(r, wait));
-    }
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     this.lastSentAt = Date.now();
 
-    const formatted = wrapText(text, this.settings.maxCharsPerLine).join("\n");
-    const result = await this.vmix.updateCaption(formatted);
-    if (!result.success) {
-      this.events.emit("vmixState", "error");
-      this.events.emit("error", {
-        scope: "vmix",
-        message: result.error ?? "Falha ao enviar legenda.",
-      });
-    } else {
-      this.events.emit("vmixState", "connected");
+    const lines = wrapText(text, this.settings.maxCharsPerLine);
+    const formatted = lines.join("\n");
+
+    let vmixSent = false;
+    let overlaySent = false;
+
+    if (usesVmixOutput(this.settings.outputMode)) {
+      const result = await this.vmix.updateCaption(formatted);
+      vmixSent = result.success;
+      if (!result.success) {
+        this.events.emit("vmixState", "error");
+        this.events.emit("error", {
+          scope: "vmix",
+          message: result.error ?? "Falha ao enviar legenda ao vMix.",
+        });
+      } else {
+        this.events.emit("vmixState", "connected");
+      }
     }
-    return result.success;
+
+    if (usesOverlayOutput(this.settings.outputMode)) {
+      this.currentOverlayText = text;
+      overlaySent = await this.overlay.broadcast({
+        current: text,
+        pending: "",
+        lines,
+        overlaySettings: this.settings.overlay,
+      });
+      if (overlaySent) {
+        this.events.emit("overlayState", "online");
+        await this.checkOverlay();
+      } else {
+        this.events.emit("overlayState", "offline");
+        this.events.emit("error", {
+          scope: "overlay",
+          message: "Servidor de overlay offline. Rode: npm run server:dev",
+        });
+      }
+    }
+
+    return { vmixSent, overlaySent };
+  }
+
+  /** Propaga texto em processamento ao overlay (modulo B). */
+  private async pushOverlayPending(pending: string): Promise<void> {
+    if (!usesOverlayOutput(this.settings.outputMode)) return;
+    await this.overlay.broadcast({
+      current: this.currentOverlayText,
+      pending,
+      lines: wrapText(this.currentOverlayText, this.settings.maxCharsPerLine),
+      overlaySettings: this.settings.overlay,
+    });
   }
 }

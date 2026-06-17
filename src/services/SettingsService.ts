@@ -24,7 +24,11 @@ export class SettingsService {
   async load(): Promise<AppSettings> {
     try {
       const saved = await this.store.get<Partial<AppSettings>>(SETTINGS_KEY);
-      const merged = { ...DEFAULT_SETTINGS, ...(saved ?? {}) };
+      const merged: AppSettings = {
+        ...DEFAULT_SETTINGS,
+        ...(saved ?? {}),
+        overlay: { ...DEFAULT_SETTINGS.overlay, ...(saved?.overlay ?? {}) },
+      };
       return this.sanitize(merged);
     } catch (err) {
       log.error("Falha ao carregar configuracoes, usando padroes.", err);
@@ -57,8 +61,14 @@ export class SettingsService {
     return {
       ...s,
       vmixPort: clamp(s.vmixPort, 1, 65535),
+      overlayServerPort: clamp(s.overlayServerPort, 1, 65535),
+      overlayPagePort: clamp(s.overlayPagePort, 1, 65535),
       updateIntervalMs: clamp(s.updateIntervalMs, 200, 10000),
       maxCharsPerLine: clamp(s.maxCharsPerLine, 10, 200),
+      overlay: {
+        ...s.overlay,
+        fontSizePx: clamp(s.overlay?.fontSizePx ?? 48, 16, 120),
+      },
     };
   }
 }
