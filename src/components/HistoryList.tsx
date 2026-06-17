@@ -4,10 +4,12 @@
  * Lista as ultimas legendas (mais recente primeiro), com horario e status de
  * envio ao vMix.
  */
-import type { CaptionEntry } from "@/types";
+import type { CaptionEntry, OutputMode } from "@/types";
+import { usesOverlayOutput, usesVmixOutput } from "@/utils/overlayUrls";
 
 interface HistoryListProps {
   history: CaptionEntry[];
+  outputMode: OutputMode;
 }
 
 function formatTime(ts: number): string {
@@ -18,7 +20,9 @@ function formatTime(ts: number): string {
   });
 }
 
-export function HistoryList({ history }: HistoryListProps) {
+export function HistoryList({ history, outputMode }: HistoryListProps) {
+  const showVmix = usesVmixOutput(outputMode);
+  const showOverlay = usesOverlayOutput(outputMode);
   return (
     <div className="card flex flex-col gap-3 h-full">
       <div className="flex items-center justify-between">
@@ -41,12 +45,18 @@ export function HistoryList({ history }: HistoryListProps) {
             >
               <div className="flex items-center justify-between text-xs text-slate-500 mb-1">
                 <span className="font-mono">{formatTime(entry.createdAt)}</span>
-                <span
-                  className={entry.sentToVmix ? "text-ok" : "text-warn"}
-                  title={entry.sentToVmix ? "Enviada ao vMix" : "Falha no envio"}
-                >
-                  {entry.sentToVmix ? "vMix OK" : "nao enviada"}
-                </span>
+                <div className="flex gap-2">
+                  {showVmix && (
+                    <span className={entry.sentToVmix ? "text-ok" : "text-warn"}>
+                      {entry.sentToVmix ? "GT OK" : "GT —"}
+                    </span>
+                  )}
+                  {showOverlay && (
+                    <span className={entry.sentToOverlay ? "text-ok" : "text-warn"}>
+                      {entry.sentToOverlay ? "Overlay OK" : "Overlay —"}
+                    </span>
+                  )}
+                </div>
               </div>
               <p className="text-sm text-slate-200">{entry.text}</p>
             </div>

@@ -143,9 +143,26 @@ src-tauri/        # nucleo Rust (Tauri 2)
 | `TranscriptionService` | Codifica WAV, envia ao provedor de IA, aplica pos-processamento.                 |
 | `VmixService`          | `testConnection`, `getStatus`, `setTextField`, `setGtTitle`, `updateCaption`.    |
 | `SettingsService`      | Carrega/valida/persiste configuracoes; API key guardada separadamente.           |
-| `CaptionPipeline`      | Orquestra audio -> VAD -> IA -> vMix -> historico; emite eventos tipados.        |
+| `OverlayBroadcastService` | Envia legendas ao servidor WebSocket para a pagina `/overlay`.              |
+| `CaptionPipeline`      | Orquestra audio -> VAD -> IA -> [Modulo A e/ou B] -> historico.          |
 
-A funcao central de integracao e:
+### Dois modulos de saida
+
+| Modulo | Nome | Como funciona |
+| ------ | ---- | ------------- |
+| **A** | GT Title (API vMix) | `VmixService.updateCaption(text)` via HTTP `SetText` |
+| **B** | Overlay Web (Browser Source) | Pagina `/overlay` + servidor WebSocket (porta 3001) |
+
+Configure em **Configuracoes → Modo de saida**: GT Title, Overlay Web ou **Ambos**.
+
+**Modulo B — setup no vMix:**
+1. Rode `npm run dev:all` (Vite + servidor overlay).
+2. Copie a URL exibida em Configuracoes (ex.: `http://192.168.1.10:1420/overlay`).
+3. vMix → Add Input → Browser → cole a URL (1920×1080).
+4. Se fundo verde: aplique **Color Key** na cor configurada (#00FF00).
+5. Posicione o input na camada Overlay acima do programa.
+
+A funcao central do Modulo A:
 
 ```ts
 vmixService.updateCaption(text); // roteia para campo de texto OU GT Title conforme config
@@ -168,8 +185,14 @@ vmixService.updateCaption(text); // roteia para campo de texto OU GT Title confo
 # 1. Instalar dependencias do frontend
 npm install
 
-# 2. Rodar apenas o frontend no navegador (rapido, para desenvolvimento de UI)
+# 2. Rodar frontend + servidor overlay (recomendado para Modulo B)
+npm run dev:all      # Vite :1420 + overlay server :3001
+
+# 2b. Rodar apenas o frontend
 npm run dev          # http://localhost:1420
+
+# 2c. Rodar apenas o servidor overlay
+npm run server:dev   # http://localhost:3001
 
 # 3. Rodar o app desktop completo (Tauri) - requer Rust instalado
 npm run tauri:dev

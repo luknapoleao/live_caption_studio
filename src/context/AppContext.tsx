@@ -38,12 +38,15 @@ interface StatusContextValue {
   transcriptionState: TranscriptionState;
   vmixState: VmixConnectionState;
   vmixStatus: VmixStatus | null;
+  overlayState: "offline" | "online";
+  overlayClients: number;
   volume: number;
   isRunning: boolean;
   lastError: { scope: string; message: string } | null;
   start: () => Promise<void>;
   stop: () => Promise<void>;
   checkVmix: () => Promise<VmixStatus>;
+  checkOverlay: () => Promise<{ online: boolean; clients: number }>;
 }
 
 const StatusContext = createContext<StatusContextValue | null>(null);
@@ -58,6 +61,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [transcriptionState, setTranscriptionState] = useState<TranscriptionState>("idle");
   const [vmixState, setVmixState] = useState<VmixConnectionState>("disconnected");
   const [vmixStatus, setVmixStatus] = useState<VmixStatus | null>(null);
+  const [overlayState, setOverlayState] = useState<"offline" | "online">("offline");
+  const [overlayClients, setOverlayClients] = useState(0);
   const [volume, setVolume] = useState(0);
   const [isRunning, setIsRunning] = useState(false);
   const [lastError, setLastError] = useState<{ scope: string; message: string } | null>(null);
@@ -79,6 +84,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       pipeline.events.on("transcriptionState", setTranscriptionState),
       pipeline.events.on("vmixState", setVmixState),
       pipeline.events.on("vmixStatus", setVmixStatus),
+      pipeline.events.on("overlayState", setOverlayState),
+      pipeline.events.on("overlayClients", setOverlayClients),
       pipeline.events.on("volume", setVolume),
       pipeline.events.on("pending", (pending) =>
         setCaption((prev) => ({ ...prev, pending }))
@@ -116,6 +123,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       transcriptionState,
       vmixState,
       vmixStatus,
+      overlayState,
+      overlayClients,
       volume,
       isRunning,
       lastError,
@@ -132,8 +141,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const result = await pipelineRef.current?.checkVmix();
         return result ?? { connected: false, inputs: [] };
       },
+      checkOverlay: async () => {
+        const result = await pipelineRef.current?.checkOverlay();
+        return result ?? { online: false, clients: 0 };
+      },
     }),
-    [audioState, transcriptionState, vmixState, vmixStatus, volume, isRunning, lastError]
+    [
+      audioState,
+      transcriptionState,
+      vmixState,
+      vmixStatus,
+      overlayState,
+      overlayClients,
+      volume,
+      isRunning,
+      lastError,
+    ]
   );
 
   return (

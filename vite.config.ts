@@ -20,7 +20,8 @@ export default defineConfig(async () => ({
   server: {
     port: 1420,
     strictPort: true,
-    host: host || false,
+    /** Expoe na rede local para o Browser Source do vMix acessar /overlay. */
+    host: host || true,
     hmr: host
       ? {
           protocol: "ws",
