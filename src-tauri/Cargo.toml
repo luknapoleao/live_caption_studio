@@ -1,0 +1,22 @@
+[package]
+name = "live-caption-studio"
+version = "1.0.0"
+description = "Live Caption Studio for vMix"
+authors = ["Live Caption Studio"]
+edition = "2021"
+
+# Veja mais chaves e suas definicoes em https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+# O nome `_lib` evita conflito com o binario no Windows (E0428).
+name = "live_caption_studio_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-store = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

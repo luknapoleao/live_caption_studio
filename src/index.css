@@ -1,0 +1,54 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-base-900 text-slate-100 antialiased;
+    margin: 0;
+    overflow: hidden;
+  }
+}
+
+@layer components {
+  .card {
+    @apply bg-base-800 border border-base-600/60 rounded-xl p-4 shadow-lg;
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .btn-primary {
+    @apply btn bg-accent hover:bg-accent-soft text-white;
+  }
+
+  .btn-ghost {
+    @apply btn bg-base-700 hover:bg-base-600 text-slate-200;
+  }
+
+  .input {
+    @apply w-full rounded-lg bg-base-900 border border-base-600 px-3 py-2 text-sm text-slate-100 outline-none focus:border-accent focus:ring-1 focus:ring-accent;
+  }
+
+  .label {
+    @apply block text-xs font-medium uppercase tracking-wide text-slate-400 mb-1;
+  }
+}
+
+/* Scrollbar discreta para a area de historico */
+.scroll-thin::-webkit-scrollbar {
+  width: 8px;
+}
+.scroll-thin::-webkit-scrollbar-thumb {
+  @apply bg-base-600 rounded-full;
+}
+.scroll-thin::-webkit-scrollbar-track {
+  background: transparent;
+}
